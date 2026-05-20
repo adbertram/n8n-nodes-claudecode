@@ -1,0 +1,12 @@
+{
+	"node": "n8n-nodes-claudecode.claudeCode",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["AI", "Developer Tools"],
+	"resources": {
+		"primaryDocumentation": [
+			{ "url": "https://docs.anthropic.com/en/docs/claude-code" }
+		]
+	}
+}
+

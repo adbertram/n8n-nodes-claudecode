@@ -1,0 +1,34 @@
+{
+  "name": "n8n-nodes-claudecode",
+  "version": "0.3.10",
+  "description": "n8n community node for running Claude Code prompts",
+  "license": "MIT",
+  "keywords": [
+    "n8n-community-node-package",
+    "claude-code",
+    "anthropic"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": false,
+    "nodes": [
+      "nodes/ClaudeCode/ClaudeCode.node.js"
+    ],
+    "credentials": [
+      "credentials/ClaudeCodeApi.credentials.js"
+    ]
+  },
+  "scripts": {
+    "test": "node --check nodes/ClaudeCode/ClaudeCode.node.js && node --check credentials/ClaudeCodeApi.credentials.js",
+    "pack:dry-run": "npm pack --dry-run"
+  },
+  "files": [
+    "credentials",
+    "nodes",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
+}
