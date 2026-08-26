@@ -2,8 +2,3 @@ node_modules
 dist
 .tmp
 *.tgz
-.DS_Store
-.env
-*.tsbuildinfo
-.fallow/
-agent_workspaces/
