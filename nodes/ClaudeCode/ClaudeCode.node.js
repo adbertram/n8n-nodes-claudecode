@@ -259,7 +259,7 @@ class ClaudeCode {
 				});
 				const stdout = await runCommand(credentials.claudePath, credentials.runAsUser, args, {
 					timeout: secondsToMs(readNumberOption(options.timeout, "Timeout", 300)),
-					env: buildEnvironment(credentials.apiKey),
+					env: buildEnvironment(credentials),
 					cwd: optionalText(options.workingDirectory, "Working Directory"),
 				});
 
@@ -416,11 +416,15 @@ function parseJson(value, itemIndex, node) {
 	}
 }
 
-function buildEnvironment(apiKey) {
-	if (!textIsSet(apiKey)) {
-		return process.env;
+function buildEnvironment({ apiKey, oauthToken }) {
+	const env = { ...process.env };
+	if (textIsSet(apiKey)) {
+		env.ANTHROPIC_API_KEY = apiKey;
 	}
-	return { ...process.env, ANTHROPIC_API_KEY: apiKey };
+	if (textIsSet(oauthToken)) {
+		env.CLAUDE_CODE_OAUTH_TOKEN = oauthToken;
+	}
+	return env;
 }
 
 function readCredentials(credentials) {
@@ -428,6 +432,7 @@ function readCredentials(credentials) {
 		claudePath: requiredText(credentials.claudePath, "Claude Binary Path"),
 		runAsUser: optionalText(credentials.runAsUser, "Run As User"),
 		apiKey: optionalText(credentials.apiKey, "API Key"),
+		oauthToken: optionalText(credentials.oauthToken, "OAuth Token"),
 	};
 }
 

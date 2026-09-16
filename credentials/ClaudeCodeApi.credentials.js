@@ -23,6 +23,14 @@ class ClaudeCodeApi {
 				description: "Optional OS user to run Claude as through sudo -u.",
 			},
 			{
+				displayName: "OAuth Token",
+				name: "oauthToken",
+				type: "string",
+				typeOptions: { password: true },
+				default: "",
+				description: "Optional long-lived token from `claude setup-token`, passed as CLAUDE_CODE_OAUTH_TOKEN. Required when n8n cannot reach the login keychain.",
+			},
+			{
 				displayName: "API Key",
 				name: "apiKey",
 				type: "string",

@@ -12,6 +12,7 @@ An n8n community node that runs Claude Code in non-interactive print mode.
 
 - **Claude Binary Path**: command or absolute path for the Claude Code binary. Default: `claude`
 - **Run As User**: optional OS user to run Claude as through `sudo -u`
+- **OAuth Token**: optional long-lived token from `claude setup-token`. When set, the node passes it as `CLAUDE_CODE_OAUTH_TOKEN`. Needed when n8n runs as a daemon that cannot read the login keychain
 - **API Key**: optional Anthropic API key. When set, the node passes it as `ANTHROPIC_API_KEY`
 
 ## Options
