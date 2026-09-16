@@ -426,7 +426,15 @@ function runCommand(claudePath, runAsUser, claudeArgs, options) {
 			reject(failure(`Claude Code failed: ${error.message}`, null));
 		});
 		child.on("exit", () => {
-			closeGrace = setTimeout(killGroup, CLOSE_GRACE_MS);
+			// A descendant can keep the output pipes open after the CLI exits, even one
+			// that left the process group by starting its own session. After the grace
+			// the group is killed and the pipes are released, so the node returns
+			// whatever an escaped descendant does.
+			closeGrace = setTimeout(() => {
+				killGroup();
+				child.stdout.destroy();
+				child.stderr.destroy();
+			}, CLOSE_GRACE_MS);
 		});
 		child.on("close", (code) => {
 			clearTimeout(timer);

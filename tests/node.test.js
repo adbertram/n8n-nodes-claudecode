@@ -93,3 +93,46 @@ test("a timeout kills every process Claude Code started", async () => {
 	assert.equal(item.json.timedOut, true);
 	assert.throws(() => process.kill(Number(fs.readFileSync(marker, "utf8").trim()), 0), { code: "ESRCH" });
 });
+
+test("the node returns after a timeout even when a descendant started its own session and holds the output", async () => {
+	const context = fakeContext({
+		credentials: { claudePath: writeScript('python3 -c "import os,time; os.setsid(); time.sleep(30)" & sleep 300') },
+		options: { timeout: 1 },
+		continueOnFail: true,
+	});
+	const started = Date.now();
+	const [[item]] = await new ClaudeCode().execute.call(context);
+	assert.equal(item.json.timedOut, true);
+	assert.ok(Date.now() - started < 10000, `returned after ${Date.now() - started}ms`);
+});
+
+test("a sandbox profile cannot be combined with Run As User, and environment variables must be strings", async () => {
+	const withUser = fakeContext({ credentials: { claudePath: writeScript("exit 0"), runAsUser: "someone" }, options: { sandboxProfile: "(version 1)" } });
+	await assert.rejects(new ClaudeCode().execute.call(withUser), /cannot be combined with Run As User/);
+	const badEnv = fakeContext({ credentials: { claudePath: writeScript("exit 0") }, options: { environment: '{"HOME": 1}' } });
+	await assert.rejects(new ClaudeCode().execute.call(badEnv), /Environment variable HOME must be a string/);
+	const notObject = fakeContext({ credentials: { claudePath: writeScript("exit 0") }, options: { environment: "[1]" } });
+	await assert.rejects(new ClaudeCode().execute.call(notObject), /must be a JSON object/);
+});
+
+test("the node stays running until a descendant holding its output exits within the grace", async () => {
+	const context = fakeContext({ credentials: { claudePath: writeScript("(sleep 2; echo late) & echo early") }, options: {} });
+	const started = Date.now();
+	const [[item]] = await new ClaudeCode().execute.call(context);
+	assert.equal(item.json.result, "early\nlate");
+	assert.ok(Date.now() - started >= 1900);
+});
+
+// issue-manager's dispatch workflow sets these parameters by name
+// (issue-manager/workflows/nodes.mjs harnessNode). n8n ignores a parameter the
+// node no longer declares, so a rename here would silently run Claude Code
+// unconfined and with the default timeout.
+test("keeps every parameter issue-manager sets", () => {
+	const { properties } = new ClaudeCode().description;
+	const names = properties.map((entry) => entry.name);
+	for (const name of ["prompt", "model", "customModel", "outputFormat"]) assert.ok(names.includes(name), name);
+	const options = properties.find((entry) => entry.name === "options").options.map((option) => option.name);
+	for (const name of ["workingDirectory", "sandboxProfile", "environment", "timeout", "dangerouslySkipPermissions"]) {
+		assert.ok(options.includes(name), name);
+	}
+});
