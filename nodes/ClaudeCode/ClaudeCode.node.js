@@ -416,8 +416,11 @@ function parseJson(value, itemIndex, node) {
 	}
 }
 
-function buildEnvironment({ apiKey, oauthToken }) {
+function buildEnvironment({ apiKey, oauthToken, configDir }) {
 	const env = { ...process.env };
+	if (textIsSet(configDir)) {
+		env.CLAUDE_CONFIG_DIR = configDir;
+	}
 	if (textIsSet(apiKey)) {
 		env.ANTHROPIC_API_KEY = apiKey;
 	}
@@ -433,6 +436,7 @@ function readCredentials(credentials) {
 		runAsUser: optionalText(credentials.runAsUser, "Run As User"),
 		apiKey: optionalText(credentials.apiKey, "API Key"),
 		oauthToken: optionalText(credentials.oauthToken, "OAuth Token"),
+		configDir: optionalText(credentials.configDir, "Config Directory"),
 	};
 }
 

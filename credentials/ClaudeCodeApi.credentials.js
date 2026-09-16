@@ -16,6 +16,14 @@ class ClaudeCodeApi {
 				description: "Command or absolute path for the Claude Code CLI binary.",
 			},
 			{
+				displayName: "Config Directory",
+				name: "configDir",
+				type: "string",
+				default: "",
+				placeholder: "/Users/adam/.claude",
+				description: "Optional directory passed as CLAUDE_CONFIG_DIR. Holds settings, agents, and credentials.",
+			},
+			{
 				displayName: "Run As User",
 				name: "runAsUser",
 				type: "string",
