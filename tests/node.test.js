@@ -94,16 +94,70 @@ test("a timeout kills every process Claude Code started", async () => {
 	assert.throws(() => process.kill(Number(fs.readFileSync(marker, "utf8").trim()), 0), { code: "ESRCH" });
 });
 
-test("the node returns after a timeout even when a descendant started its own session and holds the output", async () => {
+// The helper leaves Claude Code's process group with setsid, so killing the group cannot
+// reach it; it records its pid and keeps stdout open for 30s. The interpreter path is
+// absolute and checked so a missing python cannot let the helper silently never start.
+const PYTHON = "/usr/bin/python3";
+
+function escapedHelper(marker) {
+	assert.ok(fs.existsSync(PYTHON), `${PYTHON} is required`);
+	return `${PYTHON} -c "import os,time; os.setsid(); open('${marker}','w').write(str(os.getpid())); time.sleep(30)" &`;
+}
+
+function markerFile(prefix) {
+	return path.join(fs.mkdtempSync(path.join(os.tmpdir(), prefix)), "pid");
+}
+
+// The escaped helper must still be alive (it held the pipe when the node returned);
+// the test then kills it.
+function assertEscapedAndKill(t, marker) {
+	assert.ok(fs.existsSync(marker), "the setsid helper started");
+	const pid = Number(fs.readFileSync(marker, "utf8").trim());
+	t.after(() => process.kill(pid, "SIGKILL"));
+	process.kill(pid, 0);
+}
+
+test("the node returns after a timeout even when a descendant started its own session and holds the output", async (t) => {
+	const marker = markerFile("claudecode-escaped-");
 	const context = fakeContext({
-		credentials: { claudePath: writeScript('python3 -c "import os,time; os.setsid(); time.sleep(30)" & sleep 300') },
+		credentials: { claudePath: writeScript(`${escapedHelper(marker)} sleep 300`) },
 		options: { timeout: 1 },
 		continueOnFail: true,
 	});
 	const started = Date.now();
 	const [[item]] = await new ClaudeCode().execute.call(context);
+	const elapsed = Date.now() - started;
 	assert.equal(item.json.timedOut, true);
-	assert.ok(Date.now() - started < 10000, `returned after ${Date.now() - started}ms`);
+	assert.ok(elapsed < 10000, `returned after ${elapsed}ms`);
+	assertEscapedAndKill(t, marker);
+});
+
+test("after a normal exit the node returns Claude Code's output once the grace ends and kills a descendant still holding it", async () => {
+	const marker = markerFile("claudecode-holder-");
+	const context = fakeContext({
+		credentials: { claudePath: writeScript(`(sleep 30; echo late) & echo $! > "${marker}"; echo early; exit 0`) },
+		options: {},
+	});
+	const started = Date.now();
+	const [[item]] = await new ClaudeCode().execute.call(context);
+	const elapsed = Date.now() - started;
+	assert.deepEqual(item.json, { result: "early" });
+	assert.ok(elapsed >= 4500 && elapsed < 10000, `returned after ${elapsed}ms`);
+	assert.throws(() => process.kill(Number(fs.readFileSync(marker, "utf8").trim()), 0), { code: "ESRCH" });
+});
+
+test("after a normal exit the node returns Claude Code's output even when a descendant started its own session and holds it", async (t) => {
+	const marker = markerFile("claudecode-escaped-");
+	const context = fakeContext({
+		credentials: { claudePath: writeScript(`${escapedHelper(marker)} echo early; exit 0`) },
+		options: {},
+	});
+	const started = Date.now();
+	const [[item]] = await new ClaudeCode().execute.call(context);
+	const elapsed = Date.now() - started;
+	assert.deepEqual(item.json, { result: "early" });
+	assert.ok(elapsed < 10000, `returned after ${elapsed}ms`);
+	assertEscapedAndKill(t, marker);
 });
 
 test("a sandbox profile cannot be combined with Run As User, and environment variables must be strings", async () => {
