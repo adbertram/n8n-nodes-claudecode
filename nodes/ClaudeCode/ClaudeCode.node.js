@@ -233,6 +233,8 @@ class ClaudeCode {
 							timeout: 10000,
 							env: process.env,
 							sandboxProfile: "",
+							// A credential test is not part of an execution, so nothing cancels it.
+							cancelSignal: new AbortController().signal,
 						});
 						return {
 							status: "OK",
@@ -252,6 +254,10 @@ class ClaudeCode {
 	async execute() {
 		const items = this.getInputData();
 		const returnData = [];
+		const cancelSignal = this.getExecutionCancelSignal();
+		if (!cancelSignal) {
+			throw new Error("n8n did not provide the execution cancel signal");
+		}
 
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			try {
@@ -275,6 +281,7 @@ class ClaudeCode {
 					env: { ...buildEnvironment(credentials), ...readEnvironmentOption(options.environment) },
 					cwd: optionalText(options.workingDirectory, "Working Directory"),
 					sandboxProfile: optionalText(options.sandboxProfile, "Sandbox Profile"),
+					cancelSignal,
 				});
 
 				returnData.push({
@@ -388,11 +395,16 @@ function runCommand(claudePath, runAsUser, claudeArgs, options) {
 	}
 
 	const { executable, args } = commandLine(claudePath, runAsUser, sandboxProfile, claudeArgs);
+	const { cancelSignal } = options;
+	if (cancelSignal.aborted) {
+		throw new Error(`Claude Code failed: the execution was canceled`);
+	}
 	return new Promise((resolve, reject) => {
 		const child = spawn(executable, args, spawnOptions);
 		const stdout = [];
 		const stderr = [];
 		let timedOut = false;
+		let canceled = false;
 		let closeGrace = null;
 		const killGroup = () => {
 			try {
@@ -418,11 +430,22 @@ function runCommand(claudePath, runAsUser, claudeArgs, options) {
 			return error;
 		};
 
+		// n8n aborts this signal when the execution is canceled; the CLI's process group
+		// goes with it, so a canceled execution leaves nothing running.
+		const cancel = () => {
+			canceled = true;
+			killGroup();
+			child.stdout.destroy();
+			child.stderr.destroy();
+		};
+		cancelSignal.addEventListener("abort", cancel, { once: true });
+
 		child.stdout.on("data", (chunk) => stdout.push(chunk));
 		child.stderr.on("data", (chunk) => stderr.push(chunk));
 		child.on("error", (error) => {
 			clearTimeout(timer);
 			clearTimeout(closeGrace);
+			cancelSignal.removeEventListener("abort", cancel);
 			reject(failure(`Claude Code failed: ${error.message}`, null));
 		});
 		child.on("exit", () => {
@@ -439,8 +462,13 @@ function runCommand(claudePath, runAsUser, claudeArgs, options) {
 		child.on("close", (code) => {
 			clearTimeout(timer);
 			clearTimeout(closeGrace);
+			cancelSignal.removeEventListener("abort", cancel);
 			const stdoutText = Buffer.concat(stdout).toString();
 			const stderrText = Buffer.concat(stderr).toString();
+			if (canceled) {
+				reject(failure(`Claude Code failed: the execution was canceled`, code));
+				return;
+			}
 			if (timedOut) {
 				reject(failure(`Claude Code failed: timed out after ${options.timeout / 1000}s`, code));
 				return;

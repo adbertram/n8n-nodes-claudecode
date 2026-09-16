@@ -14,9 +14,10 @@ function writeScript(body) {
 	return file;
 }
 
-function fakeContext({ credentials, options, continueOnFail = false }) {
+function fakeContext({ credentials, options, continueOnFail = false, cancelSignal = new AbortController().signal }) {
 	const parameters = { prompt: "hi", model: "sonnet", outputFormat: "text", options };
 	return {
+		getExecutionCancelSignal: () => cancelSignal,
 		getInputData: () => [{ json: {} }],
 		getCredentials: async () => credentials,
 		getNodeParameter: (name) => {
@@ -92,6 +93,48 @@ test("a timeout kills every process Claude Code started", async () => {
 
 	assert.equal(item.json.timedOut, true);
 	assert.throws(() => process.kill(Number(fs.readFileSync(marker, "utf8").trim()), 0), { code: "ESRCH" });
+});
+
+async function waitForFile(file) {
+	const deadline = Date.now() + 10000;
+	while (!fs.existsSync(file) || fs.readFileSync(file, "utf8").trim() === "") {
+		assert.ok(Date.now() < deadline, `${file} was never written`);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}
+
+test("canceling the execution kills every process Claude Code started and the node settles", async () => {
+	const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "claudecode-cancel-")), "pid");
+	const controller = new AbortController();
+	const context = fakeContext({
+		credentials: { claudePath: writeScript(`sleep 300 & echo $! > "${marker}"; wait`) },
+		options: {},
+		cancelSignal: controller.signal,
+	});
+
+	const run = new ClaudeCode().execute.call(context);
+	await waitForFile(marker);
+	const canceledAt = Date.now();
+	controller.abort();
+
+	await assert.rejects(run, /Claude Code failed: the execution was canceled/);
+	const elapsed = Date.now() - canceledAt;
+	assert.ok(elapsed < 2000, `settled ${elapsed}ms after the cancel`);
+	assert.throws(() => process.kill(Number(fs.readFileSync(marker, "utf8").trim()), 0), { code: "ESRCH" });
+});
+
+test("an execution canceled before the node runs starts no Claude Code process", async () => {
+	const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "claudecode-precancel-")), "ran");
+	const controller = new AbortController();
+	controller.abort();
+	const context = fakeContext({
+		credentials: { claudePath: writeScript(`touch "${marker}"`) },
+		options: {},
+		cancelSignal: controller.signal,
+	});
+
+	await assert.rejects(new ClaudeCode().execute.call(context), /Claude Code failed: the execution was canceled/);
+	assert.equal(fs.existsSync(marker), false);
 });
 
 // The helper leaves Claude Code's process group with setsid, so killing the group cannot
