@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-claudecode",
-  "version": "0.3.12",
+  "version": "0.4.1",
   "description": "n8n community node for running Claude Code prompts",
   "license": "MIT",
   "keywords": [
@@ -19,7 +19,7 @@
     ]
   },
   "scripts": {
-    "test": "node --check nodes/ClaudeCode/ClaudeCode.node.js && node --check credentials/ClaudeCodeApi.credentials.js",
+    "test": "node --check nodes/ClaudeCode/ClaudeCode.node.js && node --check credentials/ClaudeCodeApi.credentials.js && node --test tests/*.test.js",
     "pack:dry-run": "npm pack --dry-run"
   },
   "files": [
@@ -30,5 +30,8 @@
   ],
   "peerDependencies": {
     "n8n-workflow": "*"
+  },
+  "devDependencies": {
+    "n8n-workflow": "^2.10.0"
   }
 }

@@ -118,7 +118,19 @@ const ADVANCED_OPTION_SPECS = [
 	booleanOption("Verbose", "verbose", "Enable verbose output.", {
 		flag: "--verbose",
 	}),
+	textareaOption(
+		"Sandbox Profile",
+		"sandboxProfile",
+		"macOS sandbox-exec profile (SBPL). When set, Claude Code runs under /usr/bin/sandbox-exec with this profile, so it can write only where the profile allows.",
+		{ placeholder: "(version 1)\n(deny default)\n..." },
+	),
+	jsonOption("Environment Variables", "environment", "JSON object of environment variables for Claude Code, applied after the credential's own variables.", {
+		placeholder: '{"HOME": "/path/to/run/home"}',
+	}),
 ];
+// How long a CLI that has exited may keep its stdout/stderr open through a descendant
+// before that descendant's process group is killed.
+const CLOSE_GRACE_MS = 5000;
 const OUTPUT_FORMATTERS = {
 	text(stdout) {
 		return { result: stdout.trim() };
@@ -220,6 +232,7 @@ class ClaudeCode {
 						const stdout = await runCommand(claudePath, runAsUser, ["--version"], {
 							timeout: 10000,
 							env: process.env,
+							sandboxProfile: "",
 						});
 						return {
 							status: "OK",
@@ -259,8 +272,9 @@ class ClaudeCode {
 				});
 				const stdout = await runCommand(credentials.claudePath, credentials.runAsUser, args, {
 					timeout: secondsToMs(readNumberOption(options.timeout, "Timeout", 300)),
-					env: buildEnvironment(credentials),
+					env: { ...buildEnvironment(credentials), ...readEnvironmentOption(options.environment) },
 					cwd: optionalText(options.workingDirectory, "Working Directory"),
+					sandboxProfile: optionalText(options.sandboxProfile, "Sandbox Profile"),
 				});
 
 				returnData.push({
@@ -273,7 +287,9 @@ class ClaudeCode {
 				}
 
 				returnData.push({
-					json: { error: error.message },
+					// A failed run keeps what the CLI printed and how it ended, so a caller that
+					// continues on failure can still tell a refusal from a crash.
+					json: { error: error.message, ...error.process },
 					pairedItem: { item: itemIndex },
 				});
 			}
@@ -357,47 +373,105 @@ function formatJsonOptionArgument(spec, value) {
 }
 
 function runCommand(claudePath, runAsUser, claudeArgs, options) {
+	const { sandboxProfile } = options;
+	if (textIsSet(sandboxProfile) && textIsSet(runAsUser)) {
+		throw new Error("Sandbox Profile cannot be combined with Run As User");
+	}
 	const spawnOptions = {
 		env: options.env,
 		stdio: ["ignore", "pipe", "pipe"],
+		// Its own process group, so a timeout reaches every descendant Claude Code started.
+		detached: true,
 	};
 	if (textIsSet(options.cwd)) {
 		spawnOptions.cwd = options.cwd;
 	}
 
-	const executable = runAsUser ? "sudo" : claudePath;
-	const args = runAsUser ? ["-u", runAsUser, claudePath, ...claudeArgs] : claudeArgs;
+	const { executable, args } = commandLine(claudePath, runAsUser, sandboxProfile, claudeArgs);
 	return new Promise((resolve, reject) => {
 		const child = spawn(executable, args, spawnOptions);
 		const stdout = [];
 		const stderr = [];
+		let timedOut = false;
+		let closeGrace = null;
+		const killGroup = () => {
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch (error) {
+				if (error.code !== "ESRCH") {
+					throw error;
+				}
+			}
+		};
 		const timer = setTimeout(() => {
-			child.kill("SIGKILL");
+			timedOut = true;
+			killGroup();
 		}, options.timeout);
+		const failure = (message, exitCode) => {
+			const error = new Error(message);
+			error.process = {
+				exitCode,
+				stdout: Buffer.concat(stdout).toString(),
+				stderr: Buffer.concat(stderr).toString(),
+				timedOut,
+			};
+			return error;
+		};
 
 		child.stdout.on("data", (chunk) => stdout.push(chunk));
 		child.stderr.on("data", (chunk) => stderr.push(chunk));
 		child.on("error", (error) => {
 			clearTimeout(timer);
-			reject(new Error(`Claude Code failed: ${error.message}`));
+			clearTimeout(closeGrace);
+			reject(failure(`Claude Code failed: ${error.message}`, null));
 		});
-		child.on("close", (code, signal) => {
+		child.on("exit", () => {
+			closeGrace = setTimeout(killGroup, CLOSE_GRACE_MS);
+		});
+		child.on("close", (code) => {
 			clearTimeout(timer);
+			clearTimeout(closeGrace);
 			const stdoutText = Buffer.concat(stdout).toString();
 			const stderrText = Buffer.concat(stderr).toString();
-			if (signal === "SIGKILL") {
-				reject(new Error(`Claude Code failed: timed out after ${options.timeout / 1000}s`));
+			if (timedOut) {
+				reject(failure(`Claude Code failed: timed out after ${options.timeout / 1000}s`, code));
 				return;
 			}
 			if (code !== 0) {
 				const detail = textIsSet(stderrText) ? stderrText.trim() : stdoutText.trim();
-				reject(new Error(`Claude Code failed: exit code ${code}${detail ? `\n${detail}` : ""}`));
+				reject(failure(`Claude Code failed: exit code ${code}${detail ? `\n${detail}` : ""}`, code));
 				return;
 			}
 
 			resolve(stdoutText);
 		});
 	});
+}
+
+function commandLine(claudePath, runAsUser, sandboxProfile, claudeArgs) {
+	if (textIsSet(sandboxProfile)) {
+		return { executable: "/usr/bin/sandbox-exec", args: ["-p", sandboxProfile, claudePath, ...claudeArgs] };
+	}
+	if (textIsSet(runAsUser)) {
+		return { executable: "sudo", args: ["-u", runAsUser, claudePath, ...claudeArgs] };
+	}
+	return { executable: claudePath, args: claudeArgs };
+}
+
+function readEnvironmentOption(value) {
+	if (value === undefined || value === null || value === "") {
+		return {};
+	}
+	const parsed = typeof value === "string" ? JSON.parse(value) : value;
+	if (!isPlainObject(parsed)) {
+		throw new Error("Environment Variables must be a JSON object");
+	}
+	for (const [name, entry] of Object.entries(parsed)) {
+		if (typeof entry !== "string") {
+			throw new Error(`Environment variable ${name} must be a string`);
+		}
+	}
+	return parsed;
 }
 
 function formatOutput(stdout, outputFormat, itemIndex, node) {
